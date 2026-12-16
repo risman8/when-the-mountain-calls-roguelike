@@ -1,6 +1,6 @@
 # When the Mountain Calls — ASCII Roguelike
 
-An original browser roguelike drawn in ASCII, where every foe telegraphs
+An original browser roguelike with animated pixel-art sprites (canvas-drawn in code, no assets) over an ASCII soul — toggle 🎮 Pixel / ASCII anytime — where every foe telegraphs
 its next move and the decisions come from the gear you carry. One
 adventurer (`@`) crosses a seeded mountain pass of **nine connected
 regions** across **three acts** (The Ascent → The Old Shrine → The
@@ -15,6 +15,7 @@ Add `?seed=N` to fix the pass.
 
 ## What's inside
 
+- **Animated pixel world** — tweened movement, attack lunges, hit flash, damage numbers, death particles, pulsing telegraph tiles, animated streams, snow/leaves/storm ambience, lantern glow, miniboss banners, HP bars. Mobile touch D-pad + camera included.
 - **Telegraphed tactics** — wolves lunge in a line, goats charge with
   knockback into hazards, crows steal from your pack, bandits guard their
   front, wraiths drift through rock. Red tiles show exactly where a blow
