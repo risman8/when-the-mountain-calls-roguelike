@@ -1,23 +1,40 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta name="google" content="notranslate">
 <title>When the Mountain Calls — ASCII Roguelike</title>
 <style>
- body{background:#0b0e14;color:#d8dee9;font-family:ui-monospace,Menlo,Consolas,monospace;margin:0;padding:14px}
+ *{box-sizing:border-box}
+ body{background:#0b0e14;color:#d8dee9;font-family:ui-monospace,Menlo,Consolas,monospace;margin:0;padding:10px;touch-action:manipulation;-webkit-user-select:none;user-select:none}
  h1{font-size:20px;margin:0 0 2px;color:#f2c14e;letter-spacing:1px}
  .sub{color:#8b98b8;font-size:12px;margin-bottom:10px}
  #wrap{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}
- #map{background:#10141f;border:1px solid #2a3350;border-radius:8px;padding:10px 12px;line-height:1.15;font-size:16.5px;letter-spacing:1px;white-space:pre;box-shadow:0 4px 24px #0008}
+ #map{background:#10141f;border:1px solid #2a3350;border-radius:8px;padding:8px;line-height:1.18;font-size:16.5px;letter-spacing:0;white-space:pre;box-shadow:0 4px 24px #0008;overflow:hidden}
  #side{width:320px;font-size:13px}
  .box{background:#10141f;border:1px solid #2a3350;border-radius:8px;padding:10px 12px;margin-bottom:10px}
  .box b{color:#f2c14e}
- #log{height:150px;overflow:hidden;color:#aeb9d4}
+ #log{max-height:150px;overflow-y:auto;color:#aeb9d4}
  #log div{margin:2px 0}
  .warn{color:#ff6b6b}.good{color:#7ee787}.gold{color:#f2c14e}
- button{background:#1c2438;color:#d8dee9;border:1px solid #3a4670;border-radius:6px;padding:5px 10px;font-family:inherit;cursor:pointer}
- button:hover{background:#273356}
+ button{background:#1c2438;color:#d8dee9;border:1px solid #3a4670;border-radius:8px;padding:8px 12px;font-family:inherit;cursor:pointer;font-size:14px}
+ button:active{background:#35508a}
  kbd{background:#1c2438;border:1px solid #3a4670;border-bottom-width:2px;border-radius:4px;padding:0 4px}
  .bar{height:8px;background:#232b45;border-radius:4px;overflow:hidden}
  .bar i{display:block;height:100%}
+ #touch{display:none}
+ .choice{display:block;width:100%;text-align:left;margin:6px 0;padding:12px;font-size:15px;background:#2a2410;border-color:#f2c14e}
+ @media (max-width:900px){
+  body{padding:6px;padding-bottom:300px}
+  h1{font-size:17px}.sub{font-size:11px}
+  #wrap{flex-direction:column;gap:8px}
+  #map{width:100%;text-align:center;padding:6px 2px}
+  #side{width:100%;font-size:14px}
+  #log{max-height:110px}
+  #touch{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:50;background:#0d1119f2;border-top:2px solid #2a3350;padding:8px;gap:10px;justify-content:space-between}
+  #dpad{display:grid;grid-template-columns:repeat(3,54px);grid-template-rows:repeat(3,54px);gap:4px;flex:none}
+  #dpad button{font-size:22px;padding:0;border-radius:10px}
+  #acts{display:grid;grid-template-columns:1fr 1fr;gap:4px;flex:1;align-content:start}
+  #acts button{padding:9px 2px;font-size:13px;border-radius:10px;min-height:40px}
+  #acts button.armed{background:#7a1f2b;border-color:#ff6b6b;color:#fff}
+ }
 </style></head><body>
 <h1>⛰ WHEN THE MOUNTAIN CALLS</h1>
 <div class="sub">An ASCII roguelike of gear and hard choices. Three acts, nine regions: settle the quest, return through a changed pass, then face the Endless Storm. Optional ☠ minibosses guard relic choices. Death ends the run.</div>
@@ -29,11 +46,30 @@
   <div class="box"><b>🎒 Pack <span id="packcap"></span></b><div id="pack"></div><div id="swap"></div></div>
   <div class="box" id="log"></div>
   <div class="box" style="color:#8b98b8">
-   Move/attack <kbd>WASD</kbd>/<kbd>arrows</kbd>/<kbd>numpad</kbd> · Brace <kbd>.</kbd> · Shove <kbd>F</kbd>+dir · Throw stone <kbd>T</kbd>+dir<br>
+   <b>Legend:</b> <span style='color:#fff;background:#274b2f'>@</span> you · <span class='warn'>red tiles</span> = enemy blow lands there next turn · gold ☠ = miniboss · gold glyph = gear · ⌂ home · ¤/† quest<br>📱 <b>Phone:</b> use the on-screen arrows below; tap a direction into an enemy to attack. Shove/Throw: tap the button, then tap a direction.<br>Move/attack <kbd>WASD</kbd>/<kbd>arrows</kbd>/<kbd>numpad</kbd> · Brace <kbd>.</kbd> · Shove <kbd>F</kbd>+dir · Throw stone <kbd>T</kbd>+dir<br>
    Lantern flare <kbd>L</kbd> · Ring bell <kbd>R</kbd> · Herb <kbd>H</kbd> · Eat <kbd>E</kbd> · Wait <kbd>Space</kbd><br>
    Pick up <kbd>G</kbd> · Help <kbd>?</kbd> · New seed <kbd>N</kbd> · Restart <kbd>Shift+R</kbd>
    <div style="margin-top:6px"><button onclick="newGame()">↻ New pass</button> <button onclick="toggleHelp()">? Help</button></div>
   </div>
+ </div>
+</div>
+<div id="touch">
+ <div id="dpad">
+  <button onclick="press('q')">↖</button><button onclick="press('w')">↑</button><button onclick="press('e')">↗</button>
+  <button onclick="press('a')">←</button><button onclick="press(' ')" title="Wait">⏳</button><button onclick="press('d')">→</button>
+  <button onclick="press('z')">↙</button><button onclick="press('s')">↓</button><button onclick="press('c')">↘</button>
+ </div>
+ <div id="acts">
+  <button id="btn-shove" onclick="press('f')">👊 Shove</button>
+  <button id="btn-throw" onclick="press('t')">🪨 Throw</button>
+  <button onclick="press('.')">🛡 Brace</button>
+  <button onclick="press('g')">✋ Pick up</button>
+  <button onclick="press('h')">🌿 Herb</button>
+  <button onclick="press('E')">🍞 Eat</button>
+  <button onclick="press('l')">☼ Flare</button>
+  <button onclick="press('r')">♪ Bell</button>
+  <button onclick="press('?')">? Help</button>
+  <button onclick="press('n')">↻ New</button>
  </div>
 </div>
 <div class="box" id="help" style="display:none;max-width:1080px"></div>
@@ -545,9 +581,16 @@ function render(){
  const dark=tileAt(p.x,p.y)===':'&&!has('lantern');
  const itemMap=new Map(G.items.map(i=>[i.x+','+i.y,i]));
  const foeMap=new Map(G.foes.filter(f=>f.hp>0).map(f=>[f.x+','+f.y,f]));
+ // camera: on phones show a readable window around the player, full map on desktop
+ const vw=window.innerWidth||1200;
+ const cols=vw<900?25:W, rows=vw<900?15:H;
+ const mapEl=document.getElementById('map');
+ mapEl.style.fontSize=vw<900?Math.floor((vw-16)/15.2)+'px':'16.5px';
+ let x0=Math.max(0,Math.min(W-cols,p.x-(cols>>1))), y0=Math.max(0,Math.min(H-rows,p.y-(rows>>1)));
+ if(SHOT>0){x0=0;y0=0}
  let out='';
- for(let y=0;y<H;y++){
-  for(let x=0;x<W;x++){
+ for(let y=y0;y<y0+rows;y++){
+  for(let x=x0;x<x0+cols;x++){
    const d=Math.max(Math.abs(x-p.x),Math.abs(y-p.y));
    const sight=dark?3:(G.phase==='return'?9:11);
    let ch=tileAt(x,y),col=(TERRAIN[ch]||{}).col||'#d8dee9',bg='';
@@ -557,8 +600,8 @@ function render(){
    if(it&&it.kind==='ration')ch='▣';
    const f=foeMap.get(x+','+y);
    if(f){ch=f.elite?'☠':FOES[f.kind].g;col=f.elite?'#f2c14e':FOES[f.kind].col;if(f.awake)bg=f.elite?'background:#5a3a1f;':'background:#3a2430;'}
-   if(x===p.x&&y===p.y){ch='@';col='#ffffff';bg='background:#274b2f;'}
-   if(danger.has(x+','+y)&&!(x===p.x&&y===p.y))bg='background:#5a1f28;';
+   if(x===p.x&&y===p.y){ch='@';col='#ffffff';bg='background:#2e7d32;font-weight:bold;outline:1px solid #7ee787;'}
+   if(danger.has(x+','+y)&&!(x===p.x&&y===p.y))bg='background:#8a2432;font-weight:bold;';
    if(d>sight&&!(x===p.x&&y===p.y)){ // remembered, dimmed
     if(G.seen.has(x+','+y)){ch=tileAt(x,y);col='#39435f';bg=''}
     else{ch=' ';bg=''}
@@ -576,9 +619,14 @@ function render(){
   `🍞 rations ${p.food} · 🪨 stones ${p.stones} · 🌿 herbs ${p.herbs} · 🛢 oil ${p.oil}<br>`+
   `<span class="gold">Quest:</span> ${G.phase==='out'?questTxt:'RETURN to Trailhead ⌂'}<br>`+
   `<span style="color:#8b98b8">${esc(G.clue)}</span><br>`+
+  (()=>{const t=G.phase==='return'?G.centers[0]:G.questPos;const dx=t.x-p.x,dy=t.y-p.y;const ar=Math.abs(dx)>Math.abs(dy)?(dx>0?'➡ east':'⬅ west'):(dy>0?'⬇ south':dy<0?'⬆ north':'here');return `<span class="gold">🧭 Goal: ${ar} (${Math.max(Math.abs(dx),Math.abs(dy))} steps)</span><br>`})()+
   (G.relics.length?`Relics: ${G.relics.join(' · ')}<br>`:'')+
-  (G.pendingReward?`<b class="gold">☠ MINIBOSS REWARD — choose 1 of 3:</b><br>`+G.pendingReward.map((k,i)=>`${i+1}. ${RELICS[k].name} — ${RELICS[k].desc}`).join('<br>')+'<br>':'')+
-  (G.over?`<br><b class="${G.over==='won'?'good':'warn'}">${G.over==='won'?'🏔 STORY COMPLETE — press X for ENDLESS STORM, N for new pass':'☠ THE MOUNTAIN KEEPS YOU — press N for a new pass'}</b>`:'');
+  (G.pendingReward?`<b class="gold">☠ MINIBOSS REWARD — tap 1 of 3:</b>`+G.pendingReward.map((k,i)=>`<button class="choice" onclick="chooseReward(${i})">${i+1}. ${RELICS[k].name} — ${RELICS[k].desc}</button>`).join(''):'')+
+  (G.over?`<br><b class="${G.over==='won'?'good':'warn'}">${G.over==='won'?'🏔 STORY COMPLETE!':'☠ THE MOUNTAIN KEEPS YOU'}</b>`+(G.over==='won'?'<button class="choice" onclick="press(\'x\')">🌩 ENDLESS STORM</button>':'')+'<button class="choice" onclick="press(\'n\')">↻ New pass</button>':'');
+ // armed-mode highlight for touch buttons
+ const bs=document.getElementById('btn-shove'),bt=document.getElementById('btn-throw');
+ if(bs)bs.classList.toggle('armed',pending==='shove');
+ if(bt)bt.classList.toggle('armed',pending==='throw');
  const intents=G.foes.filter(f=>f.hp>0&&f.intent&&dist(f,p)<=11);
  document.getElementById('intents').innerHTML=intents.length?
   intents.map(f=>`<div style="color:${f.elite?'#f2c14e':FOES[f.kind].col}">▸ ${f.elite?esc(f.title)+' '+f.hp+'/'+f.maxhp+' HP — ':''}${esc(f.intent.label)}</div>`).join(''):
@@ -602,9 +650,10 @@ function toggleHelp(){
  <b>Endless Storm:</b> after the story ends, press X: scaling waves (+25% foe HP/wave), miniboss every 3rd wave with another 1-of-3 reward, score = wave + kills. <b>Clock:</b> hunger eats a ration every 14 turns. Death is permanent. Seed in the URL (?seed=123) replays the same pass.`;
 }
 let pending=null; // 'shove' | 'throw'
-document.addEventListener('keydown',e=>{
+function press(k){handleKey(k,null)}
+document.addEventListener('keydown',e=>handleKey(e.key,e));
+function handleKey(k,e){
  if(!G)return;
- const k=e.key;
  if(G.pendingReward&&/^[1-3]$/.test(k)){chooseReward(+k-1);return}
  if(G.pendingReward){log('Choose your miniboss reward first: press 1, 2 or 3.','warn');render();return}
  if((k==='x'||k==='X')&&G.over==='won'){startEndless();return}
@@ -613,8 +662,8 @@ document.addEventListener('keydown',e=>{
  const dirs={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0],
   w:[0,-1],s:[0,1],a:[-1,0],d:[1,0],q:[-1,-1],e:[1,-1],z:[-1,1],c:[1,1],
   '8':[0,-1],'2':[0,1],'4':[-1,0],'6':[1,0],'7':[-1,-1],'9':[1,-1],'1':[-1,1],'3':[1,1]};
- if(dirs[k]&&!e.shiftKey){
-  e.preventDefault();const[dx,dy]=dirs[k];
+ if(dirs[k]&&!(e&&e.shiftKey)){
+  if(e)e.preventDefault();const[dx,dy]=dirs[k];
   if(pending==='shove'){pending=null;doShove(dx,dy)}
   else if(pending==='throw'){pending=null;doThrow(dx,dy)}
   else tryMove(dx,dy);
@@ -623,7 +672,7 @@ document.addEventListener('keydown',e=>{
  const p=G.player;
  switch(k){
   case '.': p.braced=true;log('You brace: next hit -2.');endTurn();break;
-  case ' ': e.preventDefault();log('You wait and watch the telegraphs.');endTurn();break;
+  case ' ': if(e)e.preventDefault();log('You wait and watch the telegraphs.');endTurn();break;
   case 'f': case 'F': pending='shove';log('Shove which way? (direction key)');render();break;
   case 't': case 'T': pending='throw';log('Throw a stone which way? (direction key)');render();break;
   case 'g': case 'G': pickup();break;
@@ -646,9 +695,10 @@ document.addEventListener('keydown',e=>{
     log(n?`The bell tolls: ${n} foe(s) break off.`:'The bell tolls over an empty pass.','good');endTurn()}break;
   case '?': toggleHelp();break;
   case 'n': case 'N': newGame();break;
-  case 'R': if(e.shiftKey)newGame(seed);break;
+  case 'R': if(e&&e.shiftKey)newGame(seed);break;
  }
-});
+}
+window.addEventListener('resize',()=>{if(G)render()});
 function newGame(s){
  seed=s||(Math.random()*1e9|0);
  G=generate(seed);pending=null;
