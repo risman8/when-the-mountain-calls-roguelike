@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>When the Mountain Calls — ASCII Roguelike</title>
+<style>
+ body{background:#0b0e14;color:#d8dee9;font-family:ui-monospace,Menlo,Consolas,monospace;margin:0;padding:14px}
+ h1{font-size:20px;margin:0 0 2px;color:#f2c14e;letter-spacing:1px}
+ .sub{color:#8b98b8;font-size:12px;margin-bottom:10px}
+ #wrap{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}
+ #map{background:#10141f;border:1px solid #2a3350;border-radius:8px;padding:10px 12px;line-height:1.15;font-size:16.5px;letter-spacing:1px;white-space:pre;box-shadow:0 4px 24px #0008}
+ #side{width:320px;font-size:13px}
+ .box{background:#10141f;border:1px solid #2a3350;border-radius:8px;padding:10px 12px;margin-bottom:10px}
+ .box b{color:#f2c14e}
+ #log{height:150px;overflow:hidden;color:#aeb9d4}
+ #log div{margin:2px 0}
+ .warn{color:#ff6b6b}.good{color:#7ee787}.gold{color:#f2c14e}
+ button{background:#1c2438;color:#d8dee9;border:1px solid #3a4670;border-radius:6px;padding:5px 10px;font-family:inherit;cursor:pointer}
+ button:hover{background:#273356}
+ kbd{background:#1c2438;border:1px solid #3a4670;border-bottom-width:2px;border-radius:4px;padding:0 4px}
+ .bar{height:8px;background:#232b45;border-radius:4px;overflow:hidden}
+ .bar i{display:block;height:100%}
+</style></head><body>
+<h1>⛰ WHEN THE MOUNTAIN CALLS</h1>
+<div class="sub">An ASCII roguelike of gear and hard choices. Three acts, nine regions: settle the quest, return through a changed pass, then face the Endless Storm. Optional ☠ minibosses guard relic choices. Death ends the run.</div>
+<div id="wrap">
+ <div id="map"></div>
+ <div id="side">
+  <div class="box" id="hud"></div>
+  <div class="box"><b>⚠ Enemy intents (next turn)</b><div id="intents"></div></div>
+  <div class="box"><b>🎒 Pack <span id="packcap"></span></b><div id="pack"></div><div id="swap"></div></div>
+  <div class="box" id="log"></div>
+  <div class="box" style="color:#8b98b8">
+   Move/attack <kbd>WASD</kbd>/<kbd>arrows</kbd>/<kbd>numpad</kbd> · Brace <kbd>.</kbd> · Shove <kbd>F</kbd>+dir · Throw stone <kbd>T</kbd>+dir<br>
+   Lantern flare <kbd>L</kbd> · Ring bell <kbd>R</kbd> · Herb <kbd>H</kbd> · Eat <kbd>E</kbd> · Wait <kbd>Space</kbd><br>
+   Pick up <kbd>G</kbd> · Help <kbd>?</kbd> · New seed <kbd>N</kbd> · Restart <kbd>Shift+R</kbd>
+   <div style="margin-top:6px"><button onclick="newGame()">↻ New pass</button> <button onclick="toggleHelp()">? Help</button></div>
+  </div>
+ </div>
+</div>
+<div class="box" id="help" style="display:none;max-width:1080px"></div>
+<script>
+'use strict';
+// ---------- seeded RNG ----------
+function mulberry(seed){let a=seed>>>0;return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const params=new URLSearchParams(location.search);
+let seed=parseInt(params.get('seed')||'')|| (Math.random()*1e9|0);
+const SHOT=parseInt(params.get('shot')||'0');
+// ---------- constants ----------
+const W=75,H=33,RW=25,RH=11;
+const REGIONS=['Trailhead','Pine Shelf','Goat Steps','Wind Ridge','Old Shrine','Frozen Tarn','Crow Roost','The Hollow','Summit Gate'];
+const GEAR={
+ lantern:{g:'☼',name:'Lantern',desc:'see in the Hollow; L = flare, stuns adjacent foes (oil)'},
+ rope:{g:'§',name:'Rope',desc:'cross chasms (shortcuts); shove foes farther'},
+ crampons:{g:'Ψ',name:'Crampons',desc:'never slip on ice; +1 dmg on ice'},
+ cloak:{g:'♠',name:'Wind cloak',desc:'wind cannot push you; crows cannot steal'},
+ bell:{g:'♪',name:'Shrine bell',desc:'R = ring: wraiths flee, others hesitate (3 turns)'},
+ pick:{g:'⛏',name:'Pick',desc:'clear rubble shortcuts; +1 dmg vs stone-skin'},
+ axe:{g:'⚔',name:'Trail axe',desc:'cut thickets; +2 attack damage'},
+};
+const GEAR_KEYS=Object.keys(GEAR);
+const ACTS=['Act I — The Ascent','Act II — The Old Shrine','Act III — The Summit'];
+const STORY={0:'Act I: You are the pass-warden\'s last runner. The village bell stopped at dawn.',
+1:'Pine Shelf: Old wardens carved warnings here — every foe shows its intent. Believe the red tiles.',
+2:'Goat Steps: Bram, the Elder Goat, holds the high path. Optional ☠ miniboss: beat him, choose 1 of 3 rewards.',
+5:'Act II: The Frozen Tarn remembers every runner who turned back. Captain Rook taxes the ice in blood.',
+4:'Old Shrine: Rest here. The shrine bell once answered the village bell; now something answers instead.',
+3:'Wind Ridge: The storm is not weather. It is the mountain deciding who may pass.',
+6:'Act III: Crow Roost. The crows collect names of the dead — do not let them learn yours.',
+7:'The Hollow: Mother Vesper, the Hollow Wraith, nests in the dark. Optional ☠ miniboss: choose 1 of 3 rewards.',
+8:'Summit Gate: Whatever the quest demands, it ends here — then the long walk home.'};
+const RELICS={
+ edge:{name:'⚔ Whetstone Edge',desc:'+1 attack damage (weapon)',apply(){G.dmgBonus++}},
+ heart:{name:'🛡 Mountain Heart',desc:'+6 max HP and heal 6 (survival)',apply(){G.player.maxhp+=6;G.player.hp+=6}},
+ pack:{name:'🎒 Deep Pack',desc:'+1 pack capacity (equipment)',apply(){G.packCap++}},
+ guard:{name:'🛡 Stone Guard',desc:'brace blocks 1 more damage (relic)',apply(){G.guardBonus++}},
+ pouch:{name:'🏹 Crow Pouch',desc:'+4 stones, +2 herbs (items)',apply(){G.player.stones+=4;G.player.herbs+=2}},
+ feast:{name:'🍞 Warden Feast',desc:'+3 rations, heal 6 (survival)',apply(){G.player.food+=3;G.player.hp=Math.min(G.player.maxhp,G.player.hp+6)}},
+ oil:{name:'☼ Storm Oil',desc:'+3 lantern oil, flare stuns 2 turns (relic)',apply(){G.player.oil+=3;G.flareBonus=1}},
+ wind:{name:'♠ Second Wind',desc:'survive one death at 8 HP (relic)',apply(){G.secondWind=true}},
+};
+const MINIBOSSES=[{region:2,kind:'goat',title:'☠ Bram, Elder Goat',hp:20},
+ {region:5,kind:'bandit',title:'☠ Captain Rook',hp:24},
+ {region:7,kind:'wraith',title:'☠ Mother Vesper',hp:22}];
+const FOES={
+ wolf:{g:'w',name:'Wolf',hp:6,dmg:3,col:'#e8b4b8',desc:'lunges in a straight line'},
+ goat:{g:'g',name:'Crag goat',hp:8,dmg:4,col:'#f2e3c6',desc:'charges; knockback into hazards hurts'},
+ crow:{g:'c',name:'Crow',hp:3,dmg:1,col:'#9db2ff',desc:'steals a stone or ration, then flees'},
+ bandit:{g:'b',name:'Bandit',hp:10,dmg:3,col:'#ffb86b',desc:'guards: halves frontal damage, hits hard'},
+ wraith:{g:'W',name:'Wraith',hp:7,dmg:4,col:'#c3a6ff',desc:'drifts through rock; fears the bell'},
+ marmot:{g:'m',name:'Marmot',hp:4,dmg:0,col:'#b8d8a8',desc:'screams: wakes every foe nearby'},
+ beast:{g:'B',name:'The Beast',hp:26,dmg:6,col:'#ff6b6b',desc:'drive it off: hurt it enough and it flees'},
+};
+const TERRAIN={
+ '#':{col:'#5a6a94'},'^':{col:'#8fa3cc'},'.':{col:'#3d4a6b'},',':{col:'#7a8a5a'},
+ 'T':{col:'#4caf7d'},'~':{col:'#4db8e8'},'%':{col:'#a08b6d'},'*':{col:'#cfeaff'},
+ ':':{col:'#6b5a8a'},'!':{col:'#e8d44d'},'/':{col:'#b08968'},'=':{col:'#c9a86a'},
+ '"':{col:'#5f9e6e'},'&':{col:'#7ee787'},'¤':{col:'#f2c14e'},'†':{col:'#c3a6ff'},
+ '⌂':{col:'#f2c14e'},'O':{col:'#1a1f2e'},'x':{col:'#8a6d4d'},
+};
+let G=null;
+function idx(x,y){return y*W+x}
+function inB(x,y){return x>=0&&y>=0&&x<W&&y<H}
+function regionOf(x,y){return Math.min(2,y/RH|0)*3+Math.min(2,x/RW|0)}
+function has(k){return G.pack.includes(k)}
+function log(msg,cls){G.log.unshift({msg,cls:cls||''});G.log=G.log.slice(0,9)}
+// ---------- generation ----------
+function generate(s){
+ const rnd=mulberry(s);const R=(n)=>rnd()*n|0;const pick=a=>a[R(a.length)];
+ const grid=new Array(W*H).fill('#');
+ const centers=[];
+ for(let r=0;r<9;r++){
+  const ox=(r%3)*RW,oy=(r/3|0)*RH;
+  const cx=ox+4+R(RW-8),cy=oy+3+R(RH-6);centers.push({x:cx,y:cy});
+  // carve a blobby clearing
+  for(let y=oy+1;y<oy+RH-1;y++)for(let x=ox+1;x<ox+RW-1;x++){
+   const d=Math.abs(x-cx)/ (RW/2)+Math.abs(y-cy)/(RH/2);
+   if(d<0.95+rnd()*0.25)grid[idx(x,y)]=pick(['.','.','.',',','"','T','.']);
+  }
+ }
+ // connect centers in a snake + a couple of loops
+ const order=[0,1,2,5,4,3,6,7,8];
+ function corridor(a,b,ch){
+  let x=a.x,y=a.y;
+  while(x!==b.x){grid[idx(x,y)]=ch||grid[idx(x,y)];x+=Math.sign(b.x-x)}
+  while(y!==b.y){grid[idx(x,y)]=ch||grid[idx(x,y)];y+=Math.sign(b.y-y)}
+  if(grid[idx(x,y)]==='#')grid[idx(x,y)]='.';
+ }
+ for(let i=0;i<order.length-1;i++){
+  const a=centers[order[i]],b=centers[order[i+1]];
+  let x=a.x,y=a.y;
+  while(x!==b.x){if(grid[idx(x,y)]==='#')grid[idx(x,y)]='.';x+=Math.sign(b.x-x)}
+  while(y!==b.y){if(grid[idx(x,y)]==='#')grid[idx(x,y)]='.';y+=Math.sign(b.y-y)}
+ }
+ corridor(centers[1],centers[4]);corridor(centers[4],centers[7]);corridor(centers[3],centers[6]);
+ // themed terrain per region
+ function scatter(r,ch,n,only){
+  const ox=(r%3)*RW,oy=(r/3|0)*RH;let placed=0,tries=0;
+  while(placed<n&&tries++<400){const x=ox+1+R(RW-2),y=oy+1+R(RH-2);
+   if(only&&!only.includes(grid[idx(x,y)]))continue;
+   if(grid[idx(x,y)]==='#')continue;grid[idx(x,y)]=ch;placed++}
+ }
+ scatter(1,'T',26);scatter(2,'^',14,['.']);scatter(2,',',16);
+ scatter(3,'!',22);scatter(3,'^',8,['.']);
+ scatter(5,'*',34);scatter(5,'~',8);
+ scatter(6,'T',14);scatter(6,'^',10,['.']);
+ scatter(7,':',40);scatter(7,'^',6,['.']);
+ scatter(8,'^',16,['.']);scatter(8,'*',10);
+ scatter(0,'"',14);scatter(4,'"',10);scatter(4,'T',8);
+ // shortcut blockers (gear opens them; the long way always exists)
+ scatter(2,'%',7,['.',',']);scatter(6,'%',6,['.',',']);
+ scatter(1,'x',8,['.','"']);scatter(6,'x',7,['.','"']);
+ // chasm shortcut across Wind Ridge / Frozen Tarn
+ for(let i=0;i<9;i++){const x=30+i,y=6+(i%3);if(grid[idx(x,y)]!=='#')grid[idx(x,y)]='O'}
+ // stream + bridge in Pine Shelf
+ for(let y=1;y<RH-1;y++){if(grid[idx(18,y)]!=='#')grid[idx(18,y)]='~'}
+ grid[idx(18,centers[1].y)]='=';
+ // re-carve the snake + loops AFTER themed scatter, so the long way
+ // always exists (gear shortcuts stay optional, never mandatory)
+ function carve(a,b){
+  let x=a.x,y=a.y;
+  while(x!==b.x){grid[idx(x,y)]='.';x+=Math.sign(b.x-x)}
+  while(y!==b.y){grid[idx(x,y)]='.';y+=Math.sign(b.y-y)}
+  grid[idx(x,y)]='.';
+ }
+ for(let i=0;i<order.length-1;i++)carve(centers[order[i]],centers[order[i+1]]);
+ carve(centers[1],centers[4]);carve(centers[4],centers[7]);carve(centers[3],centers[6]);
+ for(const c of centers)grid[idx(c.x,c.y)]='.';
+ // quest
+ const questType=pick(['relic','curse','beast']);
+ const questRegion=questType==='beast'?8:(rnd()<0.5?8:7);
+ const qc=centers[questRegion];
+ grid[idx(qc.x,qc.y)]=questType==='relic'?'¤':questType==='curse'?'†':'.';
+ // shrine + trailhead
+ grid[idx(centers[4].x,centers[4].y)]='&';
+ grid[idx(centers[0].x,centers[0].y)]='⌂';
+ const dirs=['east','northeast','north','northwest','west','southwest','south','southeast'];
+ const ang=Math.atan2(centers[0].y-qc.y,qc.x-centers[0].x);
+ const clueDir=dirs[Math.round(((ang*180/Math.PI)+360)%360/45)%8];
+ const clue={relic:`A true clue: the relic glints ${clueDir}, past ${REGIONS[questRegion]}.`,
+  curse:`A true clue: the curse knots ${clueDir}, at ${REGIONS[questRegion]}. A bell helps.`,
+  beast:`A true clue: beast tracks lead ${clueDir}, to ${REGIONS[questRegion]}. Hurt it; it will flee.`}[questType];
+ // gear: 6 of 7 appear, spread over early/mid regions
+ const shuffled=[...GEAR_KEYS].sort(()=>rnd()-0.5);
+ const gearSpots=[1,2,3,4,5,6].map((r,i)=>({region:r,key:shuffled[i]}));
+ const items=[];
+ function freeTile(r){
+  const ox=(r%3)*RW,oy=(r/3|0)*RH;
+  for(let t=0;t<500;t++){const x=ox+1+R(RW-2),y=oy+1+R(RH-2);
+   const c=grid[idx(x,y)];
+   if(['.','"','T',',','*',':'].includes(c)&&!items.some(i=>i.x===x&&i.y===y))return{x,y}}
+  return centers[r];
+ }
+ for(const gs of gearSpots){const p=freeTile(gs.region);items.push({x:p.x,y:p.y,kind:'gear',key:gs.key})}
+ for(let r=0;r<9;r++){if(rnd()<0.8){const p=freeTile(r);items.push({x:p.x,y:p.y,kind:pick(['herb','ration','stones','oil'])})}}
+ // foes scale with region depth
+ const foes=[];
+ const roster=[[],['wolf','marmot'],['goat','wolf'],['crow','goat'],['bandit','wolf'],['wolf','crow'],['crow','bandit'],['wraith','wolf'],['bandit','wraith','goat']];
+ for(let r=1;r<9;r++){
+  const n=r<4?2:3;
+  for(let i=0;i<n;i++){const p=freeTile(r);const kind=pick(roster[r]);
+   foes.push(makeFoe(kind,p.x,p.y,rnd))}
+ }
+ if(questType==='beast')foes.push(makeFoe('beast',qc.x+1,qc.y,rnd));
+ for(const mb of MINIBOSSES){const p=freeTile(mb.region);const f=makeFoe(mb.kind,p.x,p.y,rnd);
+  f.elite=true;f.title=mb.title;f.hp=f.maxhp=mb.hp;foes.push(f)}
+ return{seed:s,rnd,grid,centers,questType,questRegion,questPos:qc,clue,items,foes,
+  player:{x:centers[0].x,y:centers[0].y,hp:24,maxhp:24,stam:10,food:3,stones:3,herbs:1,oil:2,braced:false},
+  pack:[],packCap:4,turn:0,phase:'out',log:[],over:null,channel:0,bellCd:0,seen:new Set(),visited:new Set([0]),relics:[],dmgBonus:0,guardBonus:0,flareBonus:0,secondWind:false,pendingReward:null,endless:0,kills:0,storySeen:new Set([0])};
+}
+function makeFoe(kind,x,y,rnd){
+ const base=FOES[kind];
+ return{kind,x,y,hp:base.hp,maxhp:base.hp,awake:false,intent:null,stun:0,flee:false,id:Math.random().toString(36).slice(2,7)};
+}
+// ---------- rules ----------
+function tileAt(x,y){return inB(x,y)?G.grid[idx(x,y)]:'#'}
+function foeAt(x,y){return G.foes.find(f=>f.x===x&&f.y===y&&f.hp>0)}
+function passable(x,y,who){
+ const c=tileAt(x,y);
+ if(c==='#'||c==='^')return who==='wraith';
+ if(c==='O')return who==='player'&&has('rope');
+ if(c==='%')return false;
+ if(c==='x')return false;
+ if(c==='~')return true;
+ return true;
+}
+function dist(a,b){return Math.max(Math.abs(a.x-b.x),Math.abs(a.y-b.y))}
+function los(a,b){
+ let x=a.x,y=a.y;const dx=Math.sign(b.x-a.x),dy=Math.sign(b.y-a.y);
+ let steps=Math.max(Math.abs(b.x-a.x),Math.abs(b.y-a.y));
+ // simple supercover-ish walk
+ let cx=a.x,cy=a.y;
+ for(let i=0;i<steps;i++){
+  if(Math.abs(b.x-cx)>Math.abs(b.y-cy))cx+=dx;else if(b.y!==cy)cy+=dy;else cx+=dx;
+  if(cx===b.x&&cy===b.y)break;
+  const c=tileAt(cx,cy);if(c==='#'||c==='^'||c==='T')return false;
+ }
+ return true;
+}
+function hurtPlayer(dmg,src){
+ if(G.player.braced)dmg=Math.max(0,dmg-2-G.guardBonus);
+ if(tileAt(G.player.x,G.player.y)==='T')dmg=Math.max(0,dmg-1); // pine cover
+ G.player.hp-=dmg;
+ log(`${src} hits you for ${dmg}.`,dmg>0?'warn':'good');
+ if(G.player.hp<=0&&G.secondWind){G.secondWind=false;G.player.hp=8;log('Second Wind! You refuse to fall (8 HP).','gold')}
+ else if(G.player.hp<=0){G.over='dead';log(`The mountain keeps you. ${G.endless?'Endless Storm depth '+G.endless+', kills '+G.kills+'. ':''}Death ends the run.`,'warn')}
+}
+function hurtFoe(f,dmg,src){
+ f.hp-=dmg;f.awake=true;
+ log(`${src} ${FOES[f.kind].name} for ${dmg} (${Math.max(0,f.hp)}/${f.maxhp}).`,f.hp<=0?'good':'');
+ if(f.kind==='beast'&&f.hp>0&&f.hp<=8&&G.phase==='out'){f.flee=true;log('The Beast breaks and flees the pass!','gold');completeQuest()}
+ if(f.hp<=0){
+  G.kills++;
+  if(f.elite)offerReward(f.title);
+  if(f.kind==='crow'&&G.rnd()<0.6)G.items.push({x:f.x,y:f.y,kind:'stones'});
+  if(G.rnd()<0.35)G.items.push({x:f.x,y:f.y,kind:G.rnd()<0.5?'herb':'ration'});
+ }
+}
+function offerReward(src){
+ const keys=Object.keys(RELICS).filter(k=>k!=='wind'||!G.secondWind);
+ const shuffled=keys.sort(()=>G.rnd()-0.5);
+ // 1 of 3, different flavours: weapon / survival / relic-equipment (StS elite pattern)
+ const cats=[['edge'],['heart','feast'],['pack','guard','pouch','oil','wind']];
+ G.pendingReward=cats.map(c=>shuffled.find(k=>c.includes(k))||shuffled.pop());
+ log(`${src} defeated! Choose 1 of 3 rewards: press 1, 2 or 3.`,'gold');
+}
+function chooseReward(n){
+ if(!G.pendingReward||!G.pendingReward[n])return;
+ const k=G.pendingReward[n];RELICS[k].apply();G.relics.push(RELICS[k].name);
+ log(`Reward taken: ${RELICS[k].name} — ${RELICS[k].desc}.`,'gold');
+ G.pendingReward=null;planIntents();render();
+}
+function startEndless(){
+ if(G.phase!=='endless'){G.phase='endless';G.over=null;G.endless=0;
+  log('STORY COMPLETE — THE ENDLESS STORM: waves scale forever, miniboss every 3rd wave, choose 1 of 3 rewards. Survive deep.','gold');}
+ G.endless++;
+ G.foes=G.foes.filter(f=>f.hp>0&&false);
+ const c=G.centers[4];G.player.x=c.x;G.player.y=c.y;
+ G.player.hp=Math.min(G.player.maxhp,G.player.hp+4);G.player.food+=1;
+ const kinds=['wolf','goat','crow','bandit','wraith','marmot'];
+ const n=3+G.endless;
+ for(let i=0;i<n;i++){
+  const a=i/n*Math.PI*2,x=Math.round(c.x+Math.cos(a)*(5+G.endless%3)),y=Math.round(c.y+Math.sin(a)*4);
+  const f=makeFoe(kinds[i%kinds.length],Math.max(1,Math.min(W-2,x)),Math.max(1,Math.min(H-2,y)),G.rnd);
+  f.hp=f.maxhp=Math.round(f.maxhp*(1+0.25*(G.endless-1)));f.awake=true;G.foes.push(f);
+ }
+ if(G.endless%3===0){
+  const mb=MINIBOSSES[(G.endless/3-1)%3];
+  const f=makeFoe(mb.kind,c.x+6,c.y,G.rnd);f.elite=true;f.title=mb.title+' (Storm)';
+  f.hp=f.maxhp=Math.round(mb.hp*(1+0.3*(G.endless/3-1)));f.awake=true;G.foes.push(f);
+  log(`☠ Endless miniboss wave ${G.endless}: ${f.title}! Reward: choose 1 of 3.`,'warn');
+ }else log(`Endless Storm wave ${G.endless}: ${n} foes, +25% HP per wave. Kills ${G.kills}.`,'warn');
+ planIntents();render();
+}
+function completeQuest(){
+ if(G.phase!=='out')return;
+ G.phase='return';
+ log('Quest settled! Now get back to the Trailhead ⌂ — the pass has changed behind you.','gold');
+ // the pass changes: storm, rubble, risen water, wolves on the back-trail
+ for(let i=0;i<26;i++){
+  const x=1+(G.rnd()*(W-2)|0),y=1+(G.rnd()*(H-2)|0),c=tileAt(x,y);
+  if(['.',',','"'].includes(c)&&dist({x,y},G.player)>4)G.grid[idx(x,y)]=G.rnd()<0.5?'%':'~';
+ }
+ for(let i=0;i<4;i++){
+  const r=1+(G.rnd()*6|0),c=G.centers[r];
+  G.foes.push(makeFoe(i%2?'wolf':'crow',c.x+2,c.y,G.rnd));
+ }
+ G.foes.forEach(f=>{if(dist(f,G.player)<12)f.awake=true});
+}
+function checkQuestTile(){
+ const p=G.player,c=tileAt(p.x,p.y);
+ if(G.phase==='out'&&p.x===G.questPos.x&&p.y===G.questPos.y){
+  if(G.questType==='relic'){log('You lift the relic ¤. It is heavier than it looks.','gold');completeQuest()}
+  if(G.questType==='curse'){
+   G.channel++;
+   log(`You work at the curse-knot † (${G.channel}/3)${has('bell')?' — the bell steadies your hands.':''}`,'gold');
+   if(has('bell'))G.channel++;
+   if(G.channel>=3){log('The curse unravels like old rope.','gold');completeQuest()}
+  }
+ }
+ if(G.phase==='return'&&c==='⌂'){
+  G.over='won';
+  log(`STORY COMPLETE in ${G.turn} turns, ${G.kills} kills, relics: ${G.relics.join(', ')||'none'}. Press X for ENDLESS STORM (scaling waves, miniboss every 3rd) or N for a new pass.`,'gold');
+ }
+}
+// ---------- enemy intents: every foe telegraphs ----------
+function planIntents(){
+ for(const f of G.foes){
+  f.intent=null;
+  if(f.hp<=0||G.over)continue;
+  const d=dist(f,G.player);
+  if(!f.awake){if(d<=6&&los(f,G.player)){f.awake=true;log(`${FOES[f.kind].name} spots you!`,'warn')}else continue}
+  if(f.stun>0){f.intent={type:'stunned',tiles:[],label:`${FOES[f.kind].name} is stunned`};continue}
+  const dx=Math.sign(G.player.x-f.x),dy=Math.sign(G.player.y-f.y);
+  if(f.flee){f.intent={type:'flee',tiles:[],label:`${FOES[f.kind].name} is fleeing`};continue}
+  switch(f.kind){
+   case 'wolf':
+    if(d<=3&&(f.x===G.player.x||f.y===G.player.y||Math.abs(f.x-G.player.x)===Math.abs(f.y-G.player.y))){
+     const tiles=[];let x=f.x,y=f.y;
+     for(let i=0;i<3;i++){x+=dx;y+=dy;tiles.push({x,y});if(x===G.player.x&&y===G.player.y)break}
+     f.intent={type:'lunge',tiles,dx,dy,label:`Wolf will LUNGE ${dirName(dx,dy)} (3 dmg) — step off the line or brace`};
+    }else f.intent={type:'chase',tiles:[],label:'Wolf prowls closer'};
+    break;
+   case 'goat':
+    if(d<=4&&(f.x===G.player.x||f.y===G.player.y)){
+     const tiles=[];let x=f.x,y=f.y;
+     for(let i=0;i<4;i++){x+=dx;y+=dy;tiles.push({x,y});if(x===G.player.x&&y===G.player.y)break}
+     f.intent={type:'charge',tiles,dx,dy,label:`Goat will CHARGE ${dirName(dx,dy)} (4 dmg + knockback) — sidestep or shove it first`};
+    }else f.intent={type:'chase',tiles:[],label:'Goat stamps and lines up'};
+    break;
+   case 'crow':
+    f.intent=d<=1?{type:'steal',tiles:[{x:G.player.x,y:G.player.y}],label:'Crow will STEAL a stone/ration — cloak, bell or a thrown stone stops it'}
+                 :{type:'chase',tiles:[],label:'Crow circles your pack'};
+    break;
+   case 'bandit':
+    f.intent=d<=1?{type:'hit',tiles:[{x:G.player.x,y:G.player.y}],dmg:4,label:'Bandit will strike (4 dmg; he guards his front — shove or flank)'}
+                 :{type:'chase',tiles:[],label:'Bandit advances behind his guard'};
+    break;
+   case 'wraith':
+    f.intent=d<=1?{type:'hit',tiles:[{x:G.player.x,y:G.player.y}],dmg:4,label:'Wraith will drain you (4 dmg) — ring the bell (R) or break away'}
+                 :{type:'chase',tiles:[],label:'Wraith drifts through stone toward you'};
+    break;
+   case 'marmot':
+    f.intent=d<=3?{type:'scream',tiles:[],label:'Marmot will SCREAM and wake the region — silence it or leave'}
+                 :{type:'idle',tiles:[],label:'Marmot watches'};
+    break;
+   case 'beast':
+    if(d<=3&&(f.x===G.player.x||f.y===G.player.y)){
+     const tiles=[];let x=f.x,y=f.y;
+     for(let i=0;i<3;i++){x+=dx;y+=dy;tiles.push({x,y});if(x===G.player.x&&y===G.player.y)break}
+     f.intent={type:'charge',tiles,dx,dy,label:`BEAST will CHARGE ${dirName(dx,dy)} (6 dmg + knockback) — never stand in the line`};
+    }else f.intent=d<=1?{type:'hit',tiles:[{x:G.player.x,y:G.player.y}],dmg:6,label:'Beast will maul you (6 dmg)'}
+                        :{type:'chase',tiles:[],label:'The Beast stalks you'};
+    break;
+  }
+ }
+}
+function dirName(dx,dy){return dy<0?(dx<0?'northwest':dx>0?'northeast':'north'):dy>0?(dx<0?'southwest':dx>0?'southeast':'south'):(dx<0?'west':'east')}
+function stepToward(f){
+ const opts=[];
+ for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+  if(!dx&&!dy)continue;const x=f.x+dx,y=f.y+dy;
+  if(!passable(x,y,f.kind)||foeAt(x,y))continue;
+  if(x===G.player.x&&y===G.player.y)continue;
+  opts.push({x,y,score:dist({x,y},G.player)+(tileAt(x,y)==='~'?0.5:0)});
+ }
+ opts.sort((a,b)=>a.score-b.score);
+ if(opts.length&&opts[0].score<=dist(f,G.player)){f.x=opts[0].x;f.y=opts[0].y}
+}
+function enemyTurn(){
+ for(const f of G.foes){
+  if(f.hp<=0||!f.intent||G.over)continue;
+  if(f.stun>0){f.stun--;continue}
+  const it=f.intent,p=G.player;
+  if(it.type==='flee'){f.x+=Math.sign(f.x-p.x)||1;if(f.x>=W-1)f.hp=0;continue}
+  if(it.type==='lunge'||it.type==='charge'){
+   let hit=false;
+   for(const t of it.tiles){
+    if(!passable(t.x,t.y,f.kind)&&!(t.x===p.x&&t.y===p.y))break;
+    if(t.x===p.x&&t.y===p.y){hit=true;break}
+    if(!foeAt(t.x,t.y)){f.x=t.x;f.y=t.y}
+   }
+   if(hit){
+    hurtPlayer(FOES[f.kind].dmg,FOES[f.kind].name);
+    if(it.type==='charge'){ // knockback into hazards
+     const kx=p.x+it.dx,ky=p.y+it.dy;
+     if(passable(kx,ky,'player')&&!foeAt(kx,ky)){p.x=kx;p.y=ky;
+      const c=tileAt(kx,ky);
+      if(c==='~'){log('Knocked into icy water!','warn');hurtPlayer(2,'The stream')}
+      if(c==='O')log('Your rope catches you over the chasm.','good');
+     }else log('You slam into rock.','warn'),hurtPlayer(1,'The rock');
+    }
+   }else log(`${FOES[f.kind].name} ${it.type==='lunge'?'lunges':'charges'} past empty air.`,'good');
+  }
+  else if(it.type==='hit'){if(dist(f,p)<=1)hurtPlayer(it.dmg,FOES[f.kind].name)}
+  else if(it.type==='steal'){
+   if(dist(f,p)<=1){
+    if(has('cloak'))log('The crow cannot find a loose strap under your cloak.','good');
+    else if(p.stones>0){p.stones--;log('Crow steals a stone!','warn');f.flee=true}
+    else if(p.food>0){p.food--;log('Crow steals a ration!','warn');f.flee=true}
+    else log('Crow finds nothing loose to steal.','good');
+   }
+  }
+  else if(it.type==='scream'){
+   let woke=0;for(const o of G.foes)if(o!==f&&o.hp>0&&!o.awake&&regionOf(o.x,o.y)===regionOf(f.x,f.y)){o.awake=true;woke++}
+   log(woke?`Marmot screams! ${woke} foe(s) wake.`:'Marmot screams at nobody.','warn');
+  }
+  else if(it.type==='chase'){stepToward(f);if(f.kind==='crow'||f.kind==='wolf')stepToward(f)}
+ }
+ // wind ridge pushes the uncloaked
+ if(tileAt(G.player.x,G.player.y)==='!'&&!has('cloak')&&G.turn%2===0){
+  const nx=G.player.x+1;
+  if(passable(nx,G.player.y,'player')&&!foeAt(nx,G.player.y)){G.player.x=nx;log('Wind shoves you east! (a cloak would stop this)','warn')}
+ }
+ if(G.bellCd>0)G.bellCd--;
+ G.player.braced=false;
+}
+// ---------- player actions ----------
+function endTurn(){
+ G.turn++;
+ if(G.turn%14===0){ // hunger clock: food is a real decision
+  if(G.player.food>0){G.player.food--;log('You eat on the move (-1 ration).')}
+  else{G.player.hp-=1;log('Hunger gnaws (-1 HP). Find rations or herbs.','warn');
+   if(G.player.hp<=0){G.over='dead';log('Starved on the pass. Death ends the run.','warn')}}
+ }
+ enemyTurn();checkQuestTile();
+ if(G.phase==='endless'&&!G.over&&!G.pendingReward&&G.foes.every(f=>f.hp<=0)){log('Wave cleared! The storm gathers again…','good');startEndless();return}
+ planIntents();render();
+}
+function tryMove(dx,dy){
+ if(G.over)return;
+ const p=G.player,nx=p.x+dx,ny=p.y+dy;
+ const f=foeAt(nx,ny);
+ if(f){ // bump attack; bandit guard, terrain and gear matter
+  let dmg=3+(has('axe')?2:0)+G.dmgBonus;
+  if(tileAt(p.x,p.y)==='*'&&has('crampons'))dmg+=1;
+  if(f.kind==='bandit'&&dx!==0&&dy===0)dmg=Math.ceil(dmg/2),log('Bandit guards his front — half damage. Flank or shove!');
+  if(f.kind==='wraith'&&!has('bell')&&!has('lantern'))dmg=1,log('Your weapon passes half through the wraith. Bell or lantern light would help.');
+  hurtFoe(f,dmg,'You hit');endTurn();return;
+ }
+ const c=tileAt(nx,ny);
+ if(c==='%'&&has('pick')){G.grid[idx(nx,ny)]=',';log('Pick work: rubble cleared. Shortcut open.','good');p.x=nx;p.y=ny;endTurn();return}
+ if(c==='x'&&has('axe')){G.grid[idx(nx,ny)]='.';log('Axe work: thicket cut through.','good');p.x=nx;p.y=ny;endTurn();return}
+ if(!passable(nx,ny,'player')){
+  log(c==='O'?'A chasm. A rope would cross it; the long way goes around.':
+      c==='%'?'Rubble blocks the shortcut. A pick clears it.':
+      c==='x'?'Thicket. An axe cuts it; otherwise go around.':'Rock. The pass goes another way.');
+  render();return;
+ }
+ p.x=nx;p.y=ny;
+ if(c==='*'&&!has('crampons')&&G.rnd()<0.35){
+  const sx=nx+dx,sy=ny+dy;
+  if(passable(sx,sy,'player')&&!foeAt(sx,sy)){p.x=sx;p.y=sy;log('You slip on ice and slide! (crampons prevent this)','warn')}
+  else log('You slip on ice and catch yourself. (crampons prevent this)','warn');
+ }
+ if(c==='~')log('Icy stream: slow, cold, but crows and wolves hate it too.');
+ if(c==='&'&&p.hp<p.maxhp){p.hp=Math.min(p.maxhp,p.hp+4);log('Shrine rest: +4 HP. The mountain approves of pauses.','good')}
+ const rg=regionOf(p.x,p.y);G.visited.add(rg);
+ if(!G.storySeen.has(rg)){G.storySeen.add(rg);log(STORY[rg],'gold')}
+ endTurn();
+}
+function doShove(dx,dy){
+ const p=G.player,f=foeAt(p.x+dx,p.y+dy);
+ if(!f){log('Nothing to shove there.');render();return}
+ const far=has('rope')?2:1;let moved=0;
+ for(let i=0;i<far;i++){
+  const nx=f.x+dx,ny=f.y+dy;
+  if(!passable(nx,ny,f.kind)||foeAt(nx,ny))break;
+  f.x=nx;f.y=ny;moved++;
+ }
+ const c=tileAt(f.x,f.y);
+ let dmg=1;
+ if(c==='~')dmg=3,log('Shoved into the icy stream!');
+ if(c==='O')dmg=4,log('Shoved over the chasm edge!');
+ if(!moved){dmg=2;log('Shoved into rock!')}
+ hurtFoe(f,dmg,'You shove');endTurn();
+}
+function doThrow(dx,dy){
+ const p=G.player;
+ if(p.stones<=0){log('No stones. Crows drop them; scree fields have more.');render();return}
+ p.stones--;
+ for(let i=1;i<=4;i++){
+  const x=p.x+dx*i,y=p.y+dy*i,c=tileAt(x,y);
+  if(c==='#'||c==='^'){log('Stone clatters off rock.');break}
+  const f=foeAt(x,y);
+  if(f){hurtFoe(f,2,'Stone hits');if(f.kind==='crow')f.flee=true;break}
+  if(i===4)log('Stone lands in the scree.');
+ }
+ endTurn();
+}
+function pickup(){
+ const p=G.player;
+ const i=G.items.findIndex(it=>it.x===p.x&&it.y===p.y);
+ if(i<0){log('Nothing here to pick up. Stand on it, press G.');render();return}
+ const it=G.items[i];
+ if(it.kind==='gear'){
+  if(G.pack.length>=G.packCap){
+   log(`Pack full (${G.packCap}). Choose what to leave: press 1-${G.pack.length} to swap out, Esc to keep.`,'warn');
+   G.pendingSwap=it;render();return;
+  }
+  G.pack.push(it.key);G.items.splice(i,1);
+  log(`Took ${GEAR[it.key].name}: ${GEAR[it.key].desc}.`,'good');
+ }else{
+  if(it.kind==='herb')p.herbs++,log('Took a herb (H: heal 6).','good');
+  if(it.kind==='ration')p.food++,log('Took a ration (hunger clock).','good');
+  if(it.kind==='stones')p.stones+=2,log('Took 2 stones (T: throw).','good');
+  if(it.kind==='oil')p.oil++,log('Took lantern oil.','good');
+  G.items.splice(i,1);
+ }
+ endTurn();
+}
+function swapOut(n){
+ if(!G.pendingSwap||n<0||n>=G.pack.length)return;
+ const dropped=G.pack[n];G.pack[n]=G.pendingSwap.key;
+ const i=G.items.indexOf(G.pendingSwap);
+ if(i>=0)G.items.splice(i,1);
+ G.items.push({x:G.player.x,y:G.player.y,kind:'gear',key:dropped});
+ log(`Left the ${GEAR[dropped].name}, took the ${GEAR[G.pack[n]].name}. Gear is the decision.`,'gold');
+ G.pendingSwap=null;endTurn();
+}
+// ---------- rendering: the map reads at a glance ----------
+function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;')}
+function render(){
+ const p=G.player;
+ const danger=new Set();
+ for(const f of G.foes)if(f.intent)for(const t of f.intent.tiles)danger.add(t.x+','+t.y);
+ const dark=tileAt(p.x,p.y)===':'&&!has('lantern');
+ const itemMap=new Map(G.items.map(i=>[i.x+','+i.y,i]));
+ const foeMap=new Map(G.foes.filter(f=>f.hp>0).map(f=>[f.x+','+f.y,f]));
+ let out='';
+ for(let y=0;y<H;y++){
+  for(let x=0;x<W;x++){
+   const d=Math.max(Math.abs(x-p.x),Math.abs(y-p.y));
+   const sight=dark?3:(G.phase==='return'?9:11);
+   let ch=tileAt(x,y),col=(TERRAIN[ch]||{}).col||'#d8dee9',bg='';
+   const it=itemMap.get(x+','+y);
+   if(it){ch=it.kind==='gear'?GEAR[it.key].g:{herb:'♣',ration:'%',stones:'o',oil:'◍'}[it.kind];
+          col=it.kind==='gear'?'#f2c14e':'#7ee787'}
+   if(it&&it.kind==='ration')ch='▣';
+   const f=foeMap.get(x+','+y);
+   if(f){ch=f.elite?'☠':FOES[f.kind].g;col=f.elite?'#f2c14e':FOES[f.kind].col;if(f.awake)bg=f.elite?'background:#5a3a1f;':'background:#3a2430;'}
+   if(x===p.x&&y===p.y){ch='@';col='#ffffff';bg='background:#274b2f;'}
+   if(danger.has(x+','+y)&&!(x===p.x&&y===p.y))bg='background:#5a1f28;';
+   if(d>sight&&!(x===p.x&&y===p.y)){ // remembered, dimmed
+    if(G.seen.has(x+','+y)){ch=tileAt(x,y);col='#39435f';bg=''}
+    else{ch=' ';bg=''}
+   }else G.seen.add(x+','+y);
+   out+=`<span style="color:${col};${bg}">${esc(ch)}</span>`;
+  }
+  out+='\n';
+ }
+ document.getElementById('map').innerHTML=out;
+ const region=REGIONS[regionOf(p.x,p.y)];
+ const questTxt={relic:'Recover the relic ¤',curse:'Break the curse † (stand on it)',beast:'Drive out the Beast B'}[G.questType];
+ document.getElementById('hud').innerHTML=
+  `<b>${region}</b> · ${ACTS[Math.min(2,[0,1,2,5,4,3,6,7,8].indexOf(regionOf(p.x,p.y))/3|0)]} · seed ${G.seed} · turn ${G.turn}${G.endless?' · 🌩 ENDLESS wave '+G.endless:''} · kills ${G.kills}<br>`+
+  `HP ${p.hp}/${p.maxhp} <span class="bar"><i style="width:${Math.max(0,p.hp/p.maxhp*100)}%;background:${p.hp>8?'#7ee787':'#ff6b6b'}"></i></span>`+
+  `🍞 rations ${p.food} · 🪨 stones ${p.stones} · 🌿 herbs ${p.herbs} · 🛢 oil ${p.oil}<br>`+
+  `<span class="gold">Quest:</span> ${G.phase==='out'?questTxt:'RETURN to Trailhead ⌂'}<br>`+
+  `<span style="color:#8b98b8">${esc(G.clue)}</span><br>`+
+  (G.relics.length?`Relics: ${G.relics.join(' · ')}<br>`:'')+
+  (G.pendingReward?`<b class="gold">☠ MINIBOSS REWARD — choose 1 of 3:</b><br>`+G.pendingReward.map((k,i)=>`${i+1}. ${RELICS[k].name} — ${RELICS[k].desc}`).join('<br>')+'<br>':'')+
+  (G.over?`<br><b class="${G.over==='won'?'good':'warn'}">${G.over==='won'?'🏔 STORY COMPLETE — press X for ENDLESS STORM, N for new pass':'☠ THE MOUNTAIN KEEPS YOU — press N for a new pass'}</b>`:'');
+ const intents=G.foes.filter(f=>f.hp>0&&f.intent&&dist(f,p)<=11);
+ document.getElementById('intents').innerHTML=intents.length?
+  intents.map(f=>`<div style="color:${f.elite?'#f2c14e':FOES[f.kind].col}">▸ ${f.elite?esc(f.title)+' '+f.hp+'/'+f.maxhp+' HP — ':''}${esc(f.intent.label)}</div>`).join(''):
+  '<span style="color:#8b98b8">No foe has noticed you. Red tiles = where a blow will land.</span>';
+ document.getElementById('packcap').textContent=`(${G.pack.length}/${G.packCap})`;
+ document.getElementById('pack').innerHTML=G.pack.length?
+  G.pack.map((k,i)=>`<div>${i+1}. ${GEAR[k].g} <b>${GEAR[k].name}</b> — ${GEAR[k].desc}</div>`).join(''):
+  '<span style="color:#8b98b8">Empty. Gear is the decision: you can carry 4 of 7.</span>';
+ document.getElementById('swap').innerHTML=G.pendingSwap?
+  `<span class="warn">Swap in the ${GEAR[G.pendingSwap.key].name}? Press 1-${G.pack.length} to leave that item here.</span>`:'';
+ document.getElementById('log').innerHTML=G.log.map(l=>`<div class="${l.cls}">${esc(l.msg)}</div>`).join('');
+}
+function toggleHelp(){
+ const h=document.getElementById('help');
+ h.style.display=h.style.display==='none'?'block':'none';
+ h.innerHTML=`<b>How to play</b><br>
+ One @, nine regions, one quest per seed. Follow the true clue, gather gear, settle the quest, then walk back to ⌂ through a pass the storm has changed.<br><br>
+ <b>Tactics:</b> every foe telegraphs its next move — red tiles are where blows land. Step off charge lines, brace (.) to halve a hit, shove (F) foes into streams and chasms, throw stones (T) at crows, hide in pines (T terrain, -1 dmg), ring the bell (R) at wraiths, flare the lantern (L) to stun.<br>
+ <b>Gear:</b> pack holds 4 of 7. Lantern sees the Hollow, rope crosses chasms, crampons grip ice, cloak beats wind and crows, bell breaks curses and wraiths, pick clears rubble, axe cuts thickets and hits harder. Shortcuts are optional; the long way always exists but costs food and blood.<br>
+ <b>Story:</b> 3 acts across 9 regions (Ascent → Old Shrine → Summit); entering a region tells its chapter. <b>☠ Minibosses (optional, mid/late act):</b> Bram the Elder Goat (Goat Steps), Captain Rook (Frozen Tarn), Mother Vesper (The Hollow) — ~3x normal HP, telegraphed like all foes. Kill one: <b>choose 1 of 3 rewards</b> (weapon / survival / relic-equipment: +damage, +max HP, +pack, guard, pouch, feast, storm oil, second wind). Skip them if weak — the quest never requires them.<br>
+ <b>Endless Storm:</b> after the story ends, press X: scaling waves (+25% foe HP/wave), miniboss every 3rd wave with another 1-of-3 reward, score = wave + kills. <b>Clock:</b> hunger eats a ration every 14 turns. Death is permanent. Seed in the URL (?seed=123) replays the same pass.`;
+}
+let pending=null; // 'shove' | 'throw'
+document.addEventListener('keydown',e=>{
+ if(!G)return;
+ const k=e.key;
+ if(G.pendingReward&&/^[1-3]$/.test(k)){chooseReward(+k-1);return}
+ if(G.pendingReward){log('Choose your miniboss reward first: press 1, 2 or 3.','warn');render();return}
+ if((k==='x'||k==='X')&&G.over==='won'){startEndless();return}
+ if(G.pendingSwap&&/^[1-9]$/.test(k)){swapOut(+k-1);return}
+ if(k==='Escape'){G.pendingSwap=null;pending=null;render();return}
+ const dirs={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0],
+  w:[0,-1],s:[0,1],a:[-1,0],d:[1,0],q:[-1,-1],e:[1,-1],z:[-1,1],c:[1,1],
+  '8':[0,-1],'2':[0,1],'4':[-1,0],'6':[1,0],'7':[-1,-1],'9':[1,-1],'1':[-1,1],'3':[1,1]};
+ if(dirs[k]&&!e.shiftKey){
+  e.preventDefault();const[dx,dy]=dirs[k];
+  if(pending==='shove'){pending=null;doShove(dx,dy)}
+  else if(pending==='throw'){pending=null;doThrow(dx,dy)}
+  else tryMove(dx,dy);
+  return;
+ }
+ const p=G.player;
+ switch(k){
+  case '.': p.braced=true;log('You brace: next hit -2.');endTurn();break;
+  case ' ': e.preventDefault();log('You wait and watch the telegraphs.');endTurn();break;
+  case 'f': case 'F': pending='shove';log('Shove which way? (direction key)');render();break;
+  case 't': case 'T': pending='throw';log('Throw a stone which way? (direction key)');render();break;
+  case 'g': case 'G': pickup();break;
+  case 'h': case 'H':
+   if(p.herbs>0&&p.hp<p.maxhp){p.herbs--;p.hp=Math.min(p.maxhp,p.hp+6);log('Herb poultice: +6 HP.','good');endTurn()}
+   else{log(p.herbs?'Already at full HP.':'No herbs.');render()}break;
+  case 'E':
+   if(p.food>0&&p.hp<p.maxhp){p.food--;p.hp=Math.min(p.maxhp,p.hp+3);log('You eat properly: +3 HP.','good');endTurn()}
+   else{log(p.food?'Already at full HP.':'No rations.');render()}break;
+  case 'l': case 'L':
+   if(!has('lantern')){log('No lantern to flare.');render()}
+   else if(p.oil<=0){log('Lantern is dry. Find oil.');render()}
+   else{p.oil--;let n=0;for(const f of G.foes)if(f.hp>0&&dist(f,p)<=1){f.stun=1+G.flareBonus;n++}
+    log(n?`Lantern flare! ${n} foe(s) stunned.`:'Lantern flare lights empty rock.','good');endTurn()}break;
+  case 'r':
+   if(!has('bell')){log('No bell to ring.');render()}
+   else if(G.bellCd>0){log(`Bell still echoing (${G.bellCd} turns).`);render()}
+   else{G.bellCd=3;let n=0;for(const f of G.foes)if(f.hp>0&&dist(f,p)<=5){
+     if(f.kind==='wraith'){f.flee=true;n++}else if(f.awake){f.stun=1;n++}}
+    log(n?`The bell tolls: ${n} foe(s) break off.`:'The bell tolls over an empty pass.','good');endTurn()}break;
+  case '?': toggleHelp();break;
+  case 'n': case 'N': newGame();break;
+  case 'R': if(e.shiftKey)newGame(seed);break;
+ }
+});
+function newGame(s){
+ seed=s||(Math.random()*1e9|0);
+ G=generate(seed);pending=null;
+ log(`The mountain calls. Seed ${seed}. ${STORY[0]} ${G.clue}`,'gold');
+ log('Gear glints gold. Your pack holds 4 — choose like it matters, because it does.');
+ planIntents();render();
+}
+// screenshot staging: deterministic, honest scenes from real play state
+function stageShot(n){
+ newGame(20261216);
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++)G.seen.add(x+','+y); // screenshot shows the whole pass
+ const p=G.player;
+ if(n===1){ // mid-encounter: telegraphs live
+  const c=G.centers[2];p.x=c.x;p.y=c.y;G.pack=['crampons','axe'];
+  G.foes.push(makeFoe('goat',c.x+3,c.y,G.rnd),makeFoe('wolf',c.x-2,c.y+2,G.rnd),makeFoe('crow',c.x+1,c.y-1,G.rnd));
+  G.foes.forEach(f=>{if(dist(f,p)<=6)f.awake=true});
+  log('Goat lines up a charge. Wolf prowls. Crow eyes your pack.','warn');
+ }else if(n===2){ // gear choice
+  const c=G.centers[4];p.x=c.x;p.y=c.y;G.pack=['lantern','rope','bell','axe'];
+  G.items.push({x:c.x,y:c.y,kind:'gear',key:'crampons'});
+  log('Pack full. The Frozen Tarn is ahead — swap the axe for crampons?','gold');
+  G.pendingSwap=G.items[G.items.length-1];
+ }else if(n===3){ // changed return
+  const c=G.centers[5];p.x=c.x;p.y=c.y;G.pack=['lantern','crampons','cloak','bell'];
+  completeQuest();
+  log('Storm took the pass. Rubble, risen water, wolves behind you.','warn');
+ }
+ else if(n===4){ // miniboss reward choice
+  const c=G.centers[2];p.x=c.x;p.y=c.y;G.pack=['axe','crampons','cloak'];
+  const mb=G.foes.find(f=>f.elite&&f.title.includes('Bram'));mb.x=c.x+3;mb.y=c.y;mb.awake=true;mb.hp=0;G.kills++;
+  offerReward('☠ Bram, Elder Goat');
+  log('Miniboss down. Weapon, survival, or relic? Choose 1 of 3.','gold');
+ }
+ planIntents();render();
+}
+if(SHOT>0)stageShot(SHOT);else newGame(seed);
+</script>
+</body></html>
